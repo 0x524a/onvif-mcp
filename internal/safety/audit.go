@@ -29,10 +29,12 @@ type auditExtra struct {
 // MotionAudit is the typed description of a motion command for the audit trail.
 // Only these fields can reach the log through WithMotion: numbers the server
 // validated and a short mode name, never an agent-supplied string. A nil axis
-// was not sent and is not logged as zero.
+// was not sent and is not logged as zero. Speed is the explicit speed an
+// absolute move sends; nil for a mode that sends none.
 type MotionAudit struct {
 	Mode            string
 	Pan, Tilt, Zoom *float64
+	Speed           *float64
 }
 
 // WithMotion records the validated motion of the call.
@@ -101,7 +103,7 @@ func motionAttrs(m MotionAudit) []any {
 	for _, a := range []struct {
 		k string
 		v *float64
-	}{{"motion_pan", m.Pan}, {"motion_tilt", m.Tilt}, {"motion_zoom", m.Zoom}} {
+	}{{"motion_pan", m.Pan}, {"motion_tilt", m.Tilt}, {"motion_zoom", m.Zoom}, {"motion_speed", m.Speed}} {
 		if a.v != nil && !math.IsNaN(*a.v) && !math.IsInf(*a.v, 0) {
 			attrs = append(attrs, a.k, *a.v)
 		}

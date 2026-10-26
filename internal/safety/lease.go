@@ -39,6 +39,7 @@ type Lease struct {
 	// Guarded by ls.mu.
 	until       time.Time
 	timed       bool
+	stopWins    bool // marked by Interrupt, but not reported as motion
 	interrupted bool
 	released    bool
 	interrupt   chan struct{}
@@ -68,6 +69,12 @@ func (ls *Leases) TryAcquire(key string) (*Lease, time.Duration) {
 // the start, under the same lock, so no Interrupt can fall between granting it
 // and marking it.
 func (ls *Leases) tryAcquire(key string, timed bool) (*Lease, time.Duration) {
+	return ls.acquire(key, timed, false)
+}
+
+// acquire is tryAcquire; stopWins grants a lease that Interrupt marks without
+// it being a timed motion (StopWinsBeforeSend), also from the start.
+func (ls *Leases) acquire(key string, timed, stopWins bool) (*Lease, time.Duration) {
 	if ls == nil {
 		return nil, shortWriteRetry
 	}
@@ -82,14 +89,17 @@ func (ls *Leases) tryAcquire(key string, timed bool) (*Lease, time.Duration) {
 		}
 		return nil, wait
 	}
-	l := &Lease{ls: ls, key: key, timed: timed, interrupt: make(chan struct{})}
+	l := &Lease{ls: ls, key: key, timed: timed, stopWins: stopWins, interrupt: make(chan struct{})}
 	ls.held[key] = l
 	return l, 0
 }
 
 // Interrupt wakes the timed motion holding key, if any, and reports whether
 // there was one. It never releases the lease and never stops anything itself:
-// the holder wakes and sends its own stop. Idempotent; nil-safe.
+// the holder wakes and sends its own stop. A holder granted with stopWins (an
+// absolute move still being validated) is marked as well, so it does not send
+// after the stop, but is not reported: it is not motion that is running.
+// Idempotent; nil-safe.
 func (ls *Leases) Interrupt(key string) bool {
 	if ls == nil {
 		return false
@@ -97,14 +107,14 @@ func (ls *Leases) Interrupt(key string) bool {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	h, ok := ls.held[key]
-	if !ok || !h.timed {
+	if !ok || (!h.timed && !h.stopWins) {
 		return false
 	}
 	if !h.interrupted {
 		h.interrupted = true
 		close(h.interrupt)
 	}
-	return true
+	return h.timed
 }
 
 // heldCount reports how many devices are held. Test hook.

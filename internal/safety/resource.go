@@ -73,6 +73,17 @@ func timedText(timed []string) string {
 		"and holds the camera busy until it has stopped it"
 }
 
+// boundedText explains the tools noted with NoteBounded, or is empty.
+func boundedText(bounded []string) string {
+	if len(bounded) == 0 {
+		return ""
+	}
+	return ". " + strings.Join(bounded, ", ") + " moves to an absolute target: it refuses any target outside the " +
+		"position limits the camera reports, and refuses the move outright when the camera reports none or they cannot " +
+		"be read; it never clamps a target into range, and it always sends an explicit speed capped by the server " +
+		"instead of leaving the camera at its default speed, which may be its maximum"
+}
+
 const whyText = "write tools physically move or reconfigure a real camera; an agent that loops on them " +
 	"can wear out or wedge the mechanism, so they are off unless an operator opts in"
 
@@ -135,6 +146,7 @@ func (p *Policy) document(cams []CameraGrant) policyDoc {
 			"so a stop is never held back by the movement rate limit"
 	}
 	explanation += timedText(p.TimedTools())
+	explanation += boundedText(p.BoundedTools())
 	return policyDoc{
 		Mode:               mode,
 		ControlEnabled:     enabled,

@@ -91,6 +91,37 @@ type Policy struct {
 	gated   map[string]struct{}
 	halts   map[string]struct{}
 	timed   map[string]struct{}
+	bounded map[string]struct{}
+}
+
+// NoteBounded records that a gated write tool moves to an absolute target and
+// is bounded by the limits the camera reports (ptz.move_absolute). The policy
+// resource names it in its explanation. Nil-safe.
+func (p *Policy) NoteBounded(tool string) {
+	if p == nil {
+		return
+	}
+	p.gatedMu.Lock()
+	defer p.gatedMu.Unlock()
+	if p.bounded == nil {
+		p.bounded = make(map[string]struct{})
+	}
+	p.bounded[tool] = struct{}{}
+}
+
+// BoundedTools returns the noted bounded tools, sorted. It never returns nil.
+func (p *Policy) BoundedTools() []string {
+	out := []string{}
+	if p == nil {
+		return out
+	}
+	p.gatedMu.Lock()
+	defer p.gatedMu.Unlock()
+	for t := range p.bounded {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // NoteTimed records that a gated write tool moves for a duration and so also
@@ -261,7 +292,7 @@ type Decision struct {
 // EvalOption adds a gate to Evaluate for one tool.
 type EvalOption func(*evalOpts)
 
-type evalOpts struct{ requireAttestation bool }
+type evalOpts struct{ requireAttestation, stopWins bool }
 
 // RequireTimeoutAttestation makes Evaluate refuse, for dry runs and real calls
 // alike, a camera without the operator's ptz_honours_timeout attestation
@@ -269,6 +300,16 @@ type evalOpts struct{ requireAttestation bool }
 // motion that ptz.stop can interrupt (Leases). ptz.move_continuous passes it.
 func RequireTimeoutAttestation() EvalOption {
 	return func(o *evalOpts) { o.requireAttestation = true }
+}
+
+// StopWinsBeforeSend marks a real call's lease so that a ptz.stop arriving
+// while the call is still validating is seen by the call (Lease.Interrupted),
+// which must then not send its command. Unlike RequireTimeoutAttestation it
+// does not make the call a timed motion: InterruptMotion does not report it,
+// because nothing of it is running yet, and after the send the stop's own
+// command is what ends it. ptz.move_absolute passes it.
+func StopWinsBeforeSend() EvalOption {
+	return func(o *evalOpts) { o.stopWins = true }
 }
 
 // WriteRegistered reports whether write tools should be registered at all.
@@ -376,7 +417,7 @@ func (p *Policy) Evaluate(ctx context.Context, camera, tool string, dryRun bool,
 	key := entry.DeviceKey()
 	// Only timed motions need the attestation; their lease is interruptible by
 	// ptz.stop from the moment it is granted, before the move is sent.
-	lease, busyFor := p.Leases.tryAcquire(key, o.requireAttestation)
+	lease, busyFor := p.Leases.acquire(key, o.requireAttestation, o.stopWins)
 	if lease == nil {
 		secs := int(math.Ceil(busyFor.Seconds()))
 		return refuse(blocked(camera, tool,
