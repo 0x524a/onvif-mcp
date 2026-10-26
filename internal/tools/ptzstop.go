@@ -37,13 +37,15 @@ type StopData struct {
 }
 
 // RegisterPTZMotion registers the motion tools: ptz.stop (RiskHalt),
-// ptz.move_relative and ptz.move_continuous (RiskWrite). With control off none
-// is registered, but all are named by the policy resource. ptz.move_continuous
-// is also registered only when at least one camera sets ptz_honours_timeout.
+// ptz.move_relative, ptz.move_absolute and ptz.move_continuous (RiskWrite).
+// With control off none is registered, but all are named by the policy
+// resource. ptz.move_continuous is also registered only when at least one
+// camera sets ptz_honours_timeout.
 func RegisterPTZMotion(srv *mcp.Server, d Deps) {
 	// Stop first: a move tool must never be registered without it.
 	registerPTZStop(srv, d)
 	registerPTZMoveRelative(srv, d)
+	registerPTZMoveAbsolute(srv, d)
 	registerPTZMoveContinuous(srv, d)
 }
 
@@ -71,11 +73,11 @@ func registerPTZStop(srv *mcp.Server, d Deps) {
 		InputSchema: stopSchema(),
 		Name:        stopTool,
 		Description: "Use this to stop a PTZ camera that a move started through this server is moving (ptz.move_relative, " +
-			"ptz.goto_preset, ptz.move_continuous). It cannot be relied on for motion started by another client. Pass the profile you moved (call media.profiles for a profile with has_ptz true). Stop is " +
+			"ptz.move_absolute, ptz.goto_preset, ptz.move_continuous). It cannot be relied on for motion started by another client. Pass the profile you moved (call media.profiles for a profile with has_ptz true). Stop is " +
 			"per profile: if you are unsure which profile moved, call it once per has_ptz profile. This tool has no dry " +
 			"run and is not rate limited, so it always acts; it only works on cameras the operator opted in to control. " +
 			"If a ptz.move_continuous is running on the camera it is told to end at once (interrupted_motion true) and " +
-			"sends its own stop too. It stops pan, tilt and zoom, then reads the camera's status: stop_status confirmed_idle means the camera " +
+			"sends its own stop too; a ptz.move_absolute still being checked is not sent at all. It stops pan, tilt and zoom, then reads the camera's status: stop_status confirmed_idle means the camera " +
 			"reports it idle; sent_unconfirmed means the stop was delivered but not confirmed (many cameras report no " +
 			"movement state), so check ptz.status or camera.snapshot. If the stop could not be delivered the call fails " +
 			"and you should call ptz.stop again immediately. Stopping a camera that is already idle is harmless. Does " +

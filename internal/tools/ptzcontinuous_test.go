@@ -194,7 +194,7 @@ func TestContinuousIsAbsentWithControlOff(t *testing.T) {
 	if toolNames(t, connectTo(t, srv))[contTool] {
 		t.Fatal("listed with control off")
 	}
-	if RegisteredCount(srv) != 0 || ClaimedCount(srv) != 3 {
+	if RegisteredCount(srv) != 0 || ClaimedCount(srv) != 4 {
 		t.Errorf("registered=%d claimed=%d", RegisteredCount(srv), ClaimedCount(srv))
 	}
 }

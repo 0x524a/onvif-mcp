@@ -57,7 +57,8 @@ import (
 //     Deps.Base, so a cancel or a shutdown cannot abort a stop that has been
 //     dispatched. The audit is attempted and its failure never blocks the stop.
 //
-// NonIdempotent and RequiresTimeoutAttestation are accepted for RiskWrite only.
+// NonIdempotent, RequiresTimeoutAttestation and StopWinsBeforeSend are accepted
+// for RiskWrite only.
 //
 // Misuse panics at registration instead of returning an error. It is a
 // programming error in a fixed set of calls made while the server starts, so
@@ -80,6 +81,9 @@ func GuardedTool[In, Data any](
 	}
 	if o.attested && risk != safety.RiskWrite {
 		panic("tools.GuardedTool: " + t.Name + ": RequiresTimeoutAttestation applies to RiskWrite tools only")
+	}
+	if o.stopWins && risk != safety.RiskWrite {
+		panic("tools.GuardedTool: " + t.Name + ": StopWinsBeforeSend applies to RiskWrite tools only")
 	}
 	tc := *t
 	title := ""
@@ -125,6 +129,9 @@ func GuardedTool[In, Data any](
 			d.Policy.NoteTimed(t.Name)
 			evalOpts = append(evalOpts, safety.RequireTimeoutAttestation())
 		}
+		if o.stopWins {
+			evalOpts = append(evalOpts, safety.StopWinsBeforeSend())
+		}
 		if !d.Policy.WriteRegistered() {
 			return
 		}
@@ -164,7 +171,7 @@ func GuardedTool[In, Data any](
 // GuardedOption adjusts how GuardedTool registers a tool.
 type GuardedOption func(*guardedOpts)
 
-type guardedOpts struct{ nonIdempotent, attested bool }
+type guardedOpts struct{ nonIdempotent, attested, stopWins bool }
 
 // NonIdempotent marks a RiskWrite tool whose repeated calls compound (a
 // relative move): idempotentHint is false instead of the WriteAnnotations
@@ -178,6 +185,12 @@ func NonIdempotent() GuardedOption { return func(o *guardedOpts) { o.nonIdempote
 // every call, dry or real, is refused for a camera that does not
 // (safety.RequireTimeoutAttestation). It is noted on the policy either way.
 func RequiresTimeoutAttestation() GuardedOption { return func(o *guardedOpts) { o.attested = true } }
+
+// StopWinsBeforeSend marks a RiskWrite tool whose command must not be sent once
+// ptz.stop has been called for the camera during the call
+// (safety.StopWinsBeforeSend): the tool checks safety.LeaseFrom(ctx).Interrupted
+// immediately before its send. ptz.move_absolute uses it.
+func StopWinsBeforeSend() GuardedOption { return func(o *guardedOpts) { o.stopWins = true } }
 
 // maxEchoedCamera bounds the camera id echoed back in an error.
 const maxEchoedCamera = 256

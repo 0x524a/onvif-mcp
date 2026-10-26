@@ -441,7 +441,7 @@ func TestHTTPServerRegistersNoWriteToolAndPolicyIsReadOnly(t *testing.T) {
 		}
 	}
 	// Direct calls to the write tools fail: not registered.
-	for _, name := range []string{"ptz.stop", "ptz.move_relative", "ptz.goto_preset"} {
+	for _, name := range []string{"ptz.stop", "ptz.move_relative", "ptz.move_absolute", "ptz.goto_preset"} {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Meta: mcp.Meta{"who": "g"},
 			Arguments: map[string]any{"camera": "cam-a", "dry_run": false}})
 		if err == nil && (res == nil || !res.IsError) {
@@ -460,7 +460,7 @@ func TestHTTPServerRegistersNoWriteToolAndPolicyIsReadOnly(t *testing.T) {
 	if a != b {
 		t.Error("policy resource differs between callers")
 	}
-	for _, bad := range []string{"--enable-control", "ptz.stop", "ptz.goto_preset", "ptz.move_relative"} {
+	for _, bad := range []string{"--enable-control", "ptz.stop", "ptz.goto_preset", "ptz.move_relative", "ptz.move_absolute"} {
 		if strings.Contains(a, bad) {
 			t.Errorf("policy mentions %q: %s", bad, a)
 		}

@@ -17,7 +17,8 @@ import (
 
 // ptzFx is a recording, scriptable PTZ SOAP device for the motion tests. It
 // answers GetCapabilities (media and PTZ at its own URL), GetProfiles, Stop,
-// RelativeMove, ContinuousMove and GetStatus, records every request with its
+// RelativeMove, ContinuousMove, AbsoluteMove, GetStatus,
+// GetConfigurationOptions and GetConfiguration, records every request with its
 // arrival time, and lets a test intercept any operation.
 type ptzFx struct {
 	srv     *httptest.Server
@@ -34,6 +35,11 @@ type ptzFx struct {
 	// moveStatus is the inner XML of the GetStatus reply's MoveStatus element
 	// ("" means the camera reports none).
 	moveStatus string
+	// spaces is the inner XML of the GetConfigurationOptions reply's Spaces
+	// element ("" omits the element); cfgLimits is extra inner XML of the
+	// GetConfiguration reply's PTZConfiguration (its PanTiltLimits/ZoomLimits).
+	spaces    string
+	cfgLimits string
 	// behave intercepts an operation; n is the 1-based count of that operation.
 	// It returns true when it has written the reply itself.
 	behave map[string]func(n int, w http.ResponseWriter, r *http.Request, body string) bool
@@ -56,7 +62,7 @@ func newPtzFx(t *testing.T, profiles ...string) *ptzFx {
 		profiles = []string{"prof"}
 	}
 	f := &ptzFx{
-		profiles: profiles, noPTZ: map[string]bool{}, moveStatus: idleStatus,
+		profiles: profiles, noPTZ: map[string]bool{}, moveStatus: idleStatus, spaces: genericAbsoluteSpaces,
 		release: make(chan struct{}),
 		behave:  map[string]func(int, http.ResponseWriter, *http.Request, string) bool{},
 	}
@@ -109,6 +115,23 @@ func newPtzFx(t *testing.T, profiles ...string) *ptzFx {
 			_, _ = fmt.Fprintf(w, envelope, `<tptz:RelativeMoveResponse `+ptzNS+`/>`)
 		case "ContinuousMove":
 			_, _ = fmt.Fprintf(w, envelope, `<tptz:ContinuousMoveResponse `+ptzNS+`/>`)
+		case "AbsoluteMove":
+			_, _ = fmt.Fprintf(w, envelope, `<tptz:AbsoluteMoveResponse `+ptzNS+`/>`)
+		case "GetConfigurationOptions":
+			f.mu.Lock()
+			sp := ""
+			if f.spaces != "" {
+				sp = `<tt:Spaces>` + f.spaces + `</tt:Spaces>`
+			}
+			f.mu.Unlock()
+			_, _ = fmt.Fprintf(w, envelope, `<tptz:GetConfigurationOptionsResponse `+ptzNS+`><tptz:PTZConfigurationOptions>`+
+				sp+`</tptz:PTZConfigurationOptions></tptz:GetConfigurationOptionsResponse>`)
+		case "GetConfiguration":
+			f.mu.Lock()
+			lim := f.cfgLimits
+			f.mu.Unlock()
+			_, _ = fmt.Fprintf(w, envelope, `<tptz:GetConfigurationResponse `+ptzNS+`><tptz:PTZConfiguration token="c">`+
+				`<tt:Name>c</tt:Name>`+lim+`</tptz:PTZConfiguration></tptz:GetConfigurationResponse>`)
 		case "GetStatus":
 			f.mu.Lock()
 			ms := ""

@@ -109,7 +109,8 @@ func TestNilPolicyFailsClosedAndStillServesTheResource(t *testing.T) {
 	}
 }
 
-// The gated tools are ptz.goto_preset, ptz.move_relative and ptz.stop. With
+// The gated tools are ptz.goto_preset, ptz.move_relative, ptz.move_absolute
+// and ptz.stop (and ptz.move_continuous where a camera attests). With
 // control off an agent cannot see them in tools/list, but the policy resource
 // names them and explains the gate.
 func TestWriteToolIsHiddenWithControlOffButNamedByThePolicy(t *testing.T) {
@@ -194,10 +195,10 @@ func TestWriteToolRejectsAStringDryRunWithTheEnvelope(t *testing.T) {
 	}
 }
 
-// gatedTools are every tool that needs control: three writes and the halt tool.
+// gatedTools are every tool that needs control: four writes and the halt tool.
 // The policy names every gated tool, including ptz.move_continuous, which is
 // registered only when a camera attests ptz_honours_timeout.
-var gatedTools = []string{"ptz.goto_preset", "ptz.move_continuous", "ptz.move_relative", "ptz.stop"}
+var gatedTools = []string{"ptz.goto_preset", "ptz.move_absolute", "ptz.move_continuous", "ptz.move_relative", "ptz.stop"}
 
 func anyEqual(got []any, want []string) bool {
 	if len(got) != len(want) {

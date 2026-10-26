@@ -25,7 +25,7 @@ var readTools = []string{
 }
 
 // gatedSurface are the tools a server registers only with control on.
-var gatedSurface = []string{"ptz.goto_preset", "ptz.move_relative", "ptz.stop"}
+var gatedSurface = []string{"ptz.goto_preset", "ptz.move_absolute", "ptz.move_relative", "ptz.stop"}
 
 const writeTool = "ptz.goto_preset"
 
@@ -81,21 +81,21 @@ func equal(a, b []string) bool {
 	return true
 }
 
-// The counts are exact on purpose: a fourteenth tool must force a decision.
-func TestAllThirteenToolsListedWhenControlEnabled(t *testing.T) {
+// The counts are exact on purpose: a fifteenth tool must force a decision.
+func TestAllFourteenToolsListedWhenControlEnabled(t *testing.T) {
 	got := names(listTools(t, true))
 	want := sorted(append(append([]string(nil), readTools...), gatedSurface...))
-	if len(got) != 13 || !equal(got, want) {
+	if len(got) != 14 || !equal(got, want) {
 		t.Fatalf("control on: tools = %v, want exactly %v", got, want)
 	}
 }
 
 // ptz.move_continuous needs a camera that attests ptz_honours_timeout as well as
-// control: then there are fourteen tools, and without control still ten.
-func TestFourteenToolsListedWhenACameraAttestsTheTimeout(t *testing.T) {
+// control: then there are fifteen tools, and without control still ten.
+func TestFifteenToolsListedWhenACameraAttestsTheTimeout(t *testing.T) {
 	got := names(listToolsAttested(t, true))
 	want := sorted(append(append(append([]string(nil), readTools...), gatedSurface...), continuousTool))
-	if len(got) != 14 || !equal(got, want) {
+	if len(got) != 15 || !equal(got, want) {
 		t.Fatalf("control on, attested: tools = %v, want exactly %v", got, want)
 	}
 	if got := names(listToolsAttested(t, false)); !equal(got, sorted(readTools)) {
