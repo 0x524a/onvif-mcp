@@ -422,6 +422,159 @@ func TestHardwareRelativeNudge(t *testing.T) {
 	}
 }
 
+// hwStatus reads ptz.status and returns pan, tilt and the pan/tilt state; nil
+// when not reported.
+func hwStatus(t *testing.T, cs *mcp.ClientSession, camID, profile string) (pan, tilt *float64, state string) {
+	t.Helper()
+	env, _ := hwCall(t, cs, "ptz.status", map[string]any{"camera": camID, "profile": profile})
+	if env.Error != nil {
+		t.Fatalf("ptz.status: %s", env.Error.Code)
+	}
+	var d struct {
+		Pan   *float64 `json:"pan"`
+		Tilt  *float64 `json:"tilt"`
+		State string   `json:"pan_tilt_state"`
+	}
+	_ = json.Unmarshal(env.Data, &d)
+	return d.Pan, d.Tilt, d.State
+}
+
+// hwSettle polls ptz.status until pan/tilt is no longer MOVING, for at most
+// 10 s, and returns how long that took and the last position.
+func hwSettle(t *testing.T, cs *mcp.ClientSession, camID, profile string) (time.Duration, *float64, *float64) {
+	t.Helper()
+	start := time.Now()
+	for {
+		pan, tilt, state := hwStatus(t, cs, camID, profile)
+		if state != "MOVING" || time.Since(start) > 10*time.Second {
+			return time.Since(start), pan, tilt
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// TestHardwareAbsoluteMove physically moves one camera to an absolute position a
+// little away from where it is, then back, then calls ptz.stop. NOT YET RUN
+// against hardware.
+//
+// It skips unless ONVIF_MCP_HW_ABSOLUTE is exactly <camera-id>:<profile-token>.
+// The OPERATOR must confirm the camera may pan a little in either direction from
+// where it is now and that nobody depends on its view during the run.
+//
+// Both gates are enabled in memory for the named camera only. It reads the
+// position with ptz.status (skipping when pan or tilt is not reported, or lies
+// outside -1..1, which suggests the camera reports positions in its own space),
+// checks that omitting dry_run sends nothing and reports the camera's limits,
+// that a speed over the server cap is refused by the server, then moves pan by
+// 0.05 inward of the reported limits at the default speed, keeping tilt, waits
+// for the camera to settle, waits out the per-device rate limit, and moves back.
+// It logs how long each move took at the default speed, which is the evidence an
+// operator needs before trusting that speed as conservative on this camera, and
+// how far the camera ended from each target. It does not judge either.
+func TestHardwareAbsoluteMove(t *testing.T) {
+	spec := os.Getenv("ONVIF_MCP_HW_ABSOLUTE")
+	if spec == "" {
+		t.Skip("ONVIF_MCP_HW_ABSOLUTE not set; this test physically moves a camera")
+	}
+	parts := strings.Split(spec, ":")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		t.Fatal("ONVIF_MCP_HW_ABSOLUTE must be <camera-id>:<profile-token>")
+	}
+	camID, profile := parts[0], parts[1]
+
+	cfg := hwConfig(t)
+	cam, ok := cfg.Cameras[camID]
+	if !ok {
+		t.Fatalf("camera %q is not in the hardware config", camID)
+	}
+	cfg.ControlEnabled = true
+	cam.Control = true
+	cs := hwSession(t, cfg)
+
+	// Whatever happens, ask for a stop at the end.
+	defer func() {
+		env, _ := hwCall(t, cs, "ptz.stop", map[string]any{"camera": camID, "profile": profile})
+		if env.Error != nil {
+			t.Errorf("ptz.stop failed: %s (check the camera by hand)", env.Error.Code)
+			return
+		}
+		var d struct {
+			StopStatus string `json:"stop_status"`
+		}
+		_ = json.Unmarshal(env.Data, &d)
+		t.Logf("ptz.stop: %s", d.StopStatus)
+	}()
+
+	pan0, tilt0, _ := hwStatus(t, cs, camID, profile)
+	if pan0 == nil || tilt0 == nil {
+		t.Skip("the camera reports no pan/tilt position, so the move cannot be returned")
+	}
+	if *pan0 < -1 || *pan0 > 1 || *tilt0 < -1 || *tilt0 > 1 {
+		t.Skip("the reported position is outside -1..1, so it is probably not in the generic space")
+	}
+	move := func(pan float64, extra map[string]any) hwEnvelope {
+		m := map[string]any{"camera": camID, "profile": profile, "pan": pan, "tilt": *tilt0}
+		for k, v := range extra {
+			m[k] = v
+		}
+		env, _ := hwCall(t, cs, "ptz.move_absolute", m)
+		return env
+	}
+
+	// 1. Omitting dry_run must simulate, send nothing and report the limits.
+	env := move(*pan0, nil)
+	if env.Error != nil {
+		t.Fatalf("dry run refused: %s (a camera without readable limits cannot use this tool)", env.Error.Code)
+	}
+	var d struct {
+		Executed bool    `json:"executed"`
+		DryRun   bool    `json:"dry_run"`
+		Speed    float64 `json:"speed"`
+		Limits   struct {
+			Pan *struct {
+				Min float64 `json:"min"`
+				Max float64 `json:"max"`
+			} `json:"pan"`
+		} `json:"limits"`
+	}
+	_ = json.Unmarshal(env.Data, &d)
+	if d.Executed || !d.DryRun || d.Limits.Pan == nil {
+		t.Fatal("default call must be a dry run that does not execute and reports the pan limits")
+	}
+	t.Logf("pan limits %g..%g, default speed %g", d.Limits.Pan.Min, d.Limits.Pan.Max, d.Speed)
+
+	// 2. A speed over the cap is refused by the server, not the camera.
+	if env := move(*pan0, map[string]any{"speed": 0.6}); env.Error == nil || env.Error.Code != "invalid_argument" {
+		t.Errorf("a speed of 0.6 must be refused with invalid_argument")
+	}
+
+	// 3. Pan 0.05 inward of the limits, settle, wait out the limiter, back.
+	target := *pan0 + 0.05
+	if target > d.Limits.Pan.Max {
+		target = *pan0 - 0.05
+	}
+	if target < d.Limits.Pan.Min {
+		t.Skip("the pan range is too narrow for a 0.05 step")
+	}
+	no := false
+	for i, pan := range []float64{target, *pan0} {
+		if i > 0 {
+			time.Sleep(safety.DefaultInterval + time.Second)
+		}
+		env = move(pan, map[string]any{"dry_run": no})
+		if env.Error != nil {
+			t.Fatalf("move %d failed: %s (the camera may or may not have moved; check it by hand)", i+1, env.Error.Code)
+		}
+		took, gotPan, _ := hwSettle(t, cs, camID, profile)
+		if gotPan == nil {
+			t.Logf("move %d: settled after %v, pan not reported", i+1, took.Round(time.Millisecond))
+			continue
+		}
+		t.Logf("move %d: settled after %v at the default speed, %.4f from the target", i+1,
+			took.Round(time.Millisecond), *gotPan-pan)
+	}
+}
+
 // hwContinuousSpec parses ONVIF_MCP_HW_CONTINUOUS=<camera-id>:<profile-token>, or
 // skips.
 func hwContinuousSpec(t *testing.T) (camID, profile string) {
