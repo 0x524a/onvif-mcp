@@ -9,6 +9,25 @@ matching the pushed tag as the GitHub Release notes, so every tag needs a non-em
 
 ### Added
 
+- `ptz.move_absolute` (stdio, gated): move to a target position in the explicit ONVIF generic
+  position space, pan and tilt together and/or zoom. Every call reads the profile's PTZ
+  configuration options and configuration and checks each requested axis against the
+  intersection of the camera's generic-space ranges, its configured limits and -1 to 1; a target
+  outside is refused with `invalid_argument`, never clamped. The move fails closed, sending
+  nothing, when a requested axis has no generic space or range, a range is non-finite, inverted,
+  zero-width or does not overlap, configured limits are in a space the server cannot compare, or a
+  read fails. Every move carries an explicit speed in the generic speed space for each moving part:
+  0.2 by default, 0.01 to 0.5, and within the camera's reported speed range (a camera that reports
+  none is refused rather than left at its default speed). Dry run by default; the dry run reports
+  the ranges checked and their sources. Rate limited and leased like the other moves, sent once,
+  never retried. A `ptz.stop` made while it is still being checked cancels it; one made while it is
+  being sent is followed by the move's own stop after the send (`stop_status`). Audited with typed
+  numbers, including `motion_speed`.
+- Opt-in hardware test `TestHardwareAbsoluteMove` (`ONVIF_MCP_HW_ABSOLUTE=<camera-id>:<profile-token>`):
+  pan 0.05 away and back at the default speed, logging how long each move took. Not run.
+- Requires onvif-go's PTZ `GetConfigurationOptions` (and the virtual camera's configuration reads),
+  which are not in a tagged onvif-go release yet; `go.mod` must be bumped to that release.
+
 - `ptz.move_continuous` (stdio, gated): move at a velocity of at most 0.5 per axis, in the explicit
   ONVIF generic velocity space, for a required `duration_seconds` of 0.5 to 5; the call blocks and the
   server then stops the camera itself and reports `stop_status` and `stopped_by`. It is a dry run by
@@ -42,6 +61,10 @@ matching the pushed tag as the GitHub Release notes, so every tag needs a non-em
 - The `onvif://server/policy` resource names `ptz.move_continuous` among the gated tools, reports
   `ptz_honours_timeout` per camera (always false over HTTP) and the
   `continuous_motion_budget_per_camera`.
+- The policy resource also names `ptz.move_absolute` and states its rule: refuse a target outside
+  the camera's reported limits, refuse outright when there are none, never clamp, always send an
+  explicit capped speed. With control on and no attested camera, `tools/list` has fourteen tools
+  (fifteen with one); with control off it is unchanged.
 
 - **Go 1.26 or newer is now required** (go.mod `go 1.26.0`), because rtspeek v1.0.0 and go-sdk v1.8.0 need it. Dependencies: rtspeek 0.2.0 to 1.0.0, go-sdk 1.7.0 to 1.8.0, gortsplib 5.5.0 to 5.6.6, mediacommon 2.9.3 to 2.9.5, and indirect updates. `stream.inspect` reads the codec name from the stream's rtpmap instead of gortsplib's deprecated `Format.Codec`.
 

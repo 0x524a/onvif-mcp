@@ -16,7 +16,7 @@
 </p>
 
 An agent that can move a camera can also point it at the wrong place, forever, in a loop. onvif-mcp
-gives an agent thirteen tools over stdio: ten read the camera, and three act on it
+gives an agent up to fifteen tools over stdio: ten read the camera, and up to five act on it
 behind separate gates. Credentials never appear in a tool argument, every string that leaves the
 server is scrubbed, and a camera that misbehaves produces an error the agent can act on
 instead of raw SOAP.
@@ -39,6 +39,12 @@ for cameras whose operator attests, with `"ptz_honours_timeout": true`, that the
 stops by itself when the ONVIF `Timeout` runs out (see [ptz.move_continuous](#ptzmove_continuous)).
 It has been exercised only against the virtual camera, which ignores that `Timeout`; the hardware
 test that earns the attestation has not been run on any camera yet.
+
+Unreleased: `ptz.move_absolute`, a move to a target position that is checked against the limits
+the camera reports and refused when it reports none, always at an explicit, capped speed (see
+[ptz.move_absolute](#ptzmove_absolute)). It needs the PTZ configuration-options read that onvif-go
+gains in its next release. It has been exercised only against the virtual camera and SOAP
+fixtures; its hardware test has not been run.
 
 ## Quick start
 
@@ -101,6 +107,7 @@ checksums.
 | `ptz.presets` | Stored presets and reported movement limits | read-only |
 | `ptz.goto_preset` | Move a camera to a stored preset | write, gated (see below) |
 | `ptz.move_relative` | Nudge a camera by a small relative amount (at most 0.25 per axis per call) | write, gated (see below) |
+| `ptz.move_absolute` | Move to a target position within the limits the camera reports, at an explicit speed of 0.01 to 0.5 | write, gated (see below) |
 | `ptz.move_continuous` | Move at a capped velocity for 0.5 to 5 seconds, then the server stops the camera itself | write, gated, and only for cameras with `ptz_honours_timeout` (see below) |
 | `ptz.stop` | Stop pan, tilt and zoom on a profile, then report whether the camera confirms it | halt, gated (see below) |
 
@@ -124,7 +131,9 @@ refused, is written to stderr as an audit line without arguments or credentials.
 is the path of a write tool; `ptz.stop` is the exception and skips the dry run and the rate
 limit (see [ptz.move_relative and ptz.stop](#ptzmove_relative-and-ptzstop)). A real move also
 needs the camera to be free: while one real move holds a camera, every other real move on it is
-refused as busy. `ptz.move_continuous` has two more gates: the camera must set
+refused as busy. `ptz.move_absolute` also reads the camera's limits on every call and refuses a
+target outside them, or any target when they are missing (see
+[ptz.move_absolute](#ptzmove_absolute)). `ptz.move_continuous` has two more gates: the camera must set
 `"ptz_honours_timeout": true`, and the seconds of motion must fit its budget (see
 [ptz.move_continuous](#ptzmove_continuous)). The details, including what happens when a send
 fails halfway, are under [ptz.goto_preset](#ptzgoto_preset).
@@ -140,7 +149,7 @@ must not be reused. Git does not keep file modes, so `make demo` copies the conf
 private temporary file with mode 600 first. Stdin ending (ctrl-d) stops both processes.
 
 **Control is off unless `-enable-control` is passed and the camera sets `"control": true`.**
-With control off, `ptz.goto_preset`, `ptz.move_relative`, `ptz.move_continuous` and `ptz.stop` do not appear in `tools/list` at all. The demo turns
+With control off, `ptz.goto_preset`, `ptz.move_relative`, `ptz.move_absolute`, `ptz.move_continuous` and `ptz.stop` do not appear in `tools/list` at all. The demo turns
 both on (the flag in the Makefile, `"control": true` in `demo.json`) so you can see a move.
 `demo.json` does not set `ptz_honours_timeout` (the virtual camera ignores the ONVIF `Timeout`),
 so the demo does not offer `ptz.move_continuous`.
@@ -228,7 +237,7 @@ Each real and dry attempt is also written to the server's stderr as an audit lin
 streamable HTTP instead, so a containerised or remote agent can use them. It is
 stateless (no `Mcp-Session-Id`), answers every request with a single JSON body, and
 speaks HTTP/1.1 only. **No state-changing tool is registered on this transport**:
-`ptz.goto_preset`, `ptz.move_relative`, `ptz.move_continuous` and `ptz.stop` do not exist over HTTP, and
+`ptz.goto_preset`, `ptz.move_relative`, `ptz.move_absolute`, `ptz.move_continuous` and `ptz.stop` do not exist over HTTP, and
 `-transport http -enable-control` is a usage error (exit 2). Motion stays on stdio.
 
 ### Quick start (loopback)
@@ -451,8 +460,8 @@ the outcome and the preset token. Arguments and credentials are never logged.
 
 `ptz.goto_preset` performs no clamping. The target is a preset the camera stored itself, so it
 is reachable by construction; `reported_limits` is informational and is never compared with
-the target. Absolute moves are not offered; if they are ever added, a camera that reports no
-limits will fail closed rather than fall back to a guessed range.
+the target. The tool that compares a target with the camera's limits is
+[ptz.move_absolute](#ptzmove_absolute), and it fails closed when a camera reports none.
 
 ### `ptz.move_relative` and `ptz.stop`
 
@@ -495,7 +504,7 @@ Honest limits of this version: a looping model can still issue up to 30 capped s
 per device, and there is no cumulative travel budget; on an endless-rotation pan dome that can
 turn the head continuously, and on any camera repeated steps wear the motors. This residual risk
 is accepted because real calls default to dry runs, the rate limit holds a loop to 30 steps a
-minute, and the audit trail makes a loop visible. Absolute moves are not offered.
+minute, and the audit trail makes a loop visible.
 
 `ptz.stop` also ends a `ptz.move_continuous` running on the same camera, whatever profile it
 uses: it tells the move to end at once (`interrupted_motion` is true in the result), and the move
@@ -513,6 +522,40 @@ To enable it for one camera:
 onvif-mcp -config cameras.json -enable-control
 ```
 
+### `ptz.move_absolute`
+
+An absolute move can reach any position the camera has, so it is the command that most needs to
+know the camera's real limits. It takes `camera`, `profile` (a token from `media.profiles` with
+`has_ptz` true), `dry_run`, `pan` and `tilt` (together: ONVIF moves them as one vector), `zoom`
+and `speed`, and is gated like `ptz.goto_preset` (control flag, per-camera opt-in, `dry_run` true
+by default, the same per-device rate limit and busy lease, sent once and never retried).
+
+- **Units.** Targets are sent in the ONVIF generic position space and the speed in the generic
+  speed space, with each space URI set explicitly on each vector (`space_sent`). What a position
+  or a speed means physically is defined by the camera. The server never converts between spaces.
+- **Limits, read every call, fail closed.** Before anything moves, the server reads the profile's
+  PTZ configuration options (the ranges of the generic position spaces) and its PTZ configuration
+  (configured limits, if any), and checks each requested axis against their intersection and
+  against -1 to 1. A target outside is refused with `invalid_argument` naming the field, the
+  range, where it came from and a corrected call. Nothing is clamped. The move is refused outright
+  (`not_supported` or `device_fault`, nothing sent) when a requested axis has no generic space or
+  no range, when a range is not finite, inverted or zero-width, when duplicate ranges do not
+  overlap, when configured limits are in a space the server cannot compare, or when either read
+  fails. The dry run reports the ranges it checked (`limits`, with their `source`).
+- **Speed, always explicit.** Every move carries a speed for each part that moves: 0.2 unless
+  `speed` is passed, 0.01 to 0.5 (the server's cap; the floor keeps a tiny speed from reading as
+  0 on a camera that parses it as a 32-bit float), and within the speed range the camera reports
+  for the generic speed space. A camera that reports no such range is refused rather than
+  left at its default speed, which may be its maximum.
+- **Stop.** `ptz.stop` made while the move is still being checked cancels it before it is sent.
+  One made while the move is on the wire may reach the camera before the move does, so the move
+  then sends its own stop after its send and reports `stop_status`. After that `ptz.stop` stops
+  the camera as usual. The camera ends an absolute move itself.
+
+Honest limits: the server believes the limits the camera reports, and cannot detect a camera
+that ignores the requested space or speed. A camera that reports its limits only in its own
+units, or reports none, cannot use this tool; use `ptz.move_relative` or `ptz.goto_preset`.
+
 ### `ptz.move_continuous`
 
 A continuous move is the one command whose end depends on something staying alive: the camera
@@ -522,8 +565,8 @@ keeps moving until it is told to stop. This tool is built around that.
 Every `ContinuousMove` carries a `Timeout`, after which a compliant camera stops by itself. If
 this server is killed (SIGKILL), runs out of memory, loses power or loses the network between the
 move and its stop, **that `Timeout` is the only thing left that stops the camera**. Some cameras
-ignore it (the virtual camera used for testing does), and the server cannot find out which:
-onvif-go reads no PTZ node capabilities. So the tool is registered only when at least one camera
+ignore it (the virtual camera used for testing does), and the server cannot find out which: a
+camera's PTZ configuration options report the `Timeout` range it accepts, not whether it honours it. So the tool is registered only when at least one camera
 sets `"ptz_honours_timeout": true` (with `-enable-control` and `"control": true`), and a call
 naming any other camera is refused with `blocked_by_policy`, dry runs included.
 `ptz_honours_timeout` is the operator's claim about the camera's firmware, not something the
@@ -698,7 +741,14 @@ never printed. The read matrix calls the read tools per camera, accepts `not_sup
 vendor quirks, checks the result envelope and that no password appears in any output, and logs
 only camera id, tool name and outcome code.
 
-Four tests physically move a camera, so each needs a second, explicit opt-in.
+Five tests physically move a camera, so each needs a second, explicit opt-in.
+
+`ONVIF_MCP_HW_ABSOLUTE=<camera-id>:<profile-token>` runs the absolute-move test: it reads the
+position, checks that omitting `dry_run` sends nothing and reports the camera's limits and that a
+speed over the cap is refused, moves pan 0.05 inward of the limits at the default speed, waits
+out the rate limit, moves back, and always ends with `ptz.stop`. It logs how long each move took
+at the default speed and how far the camera ended from the target: the evidence for whether 0.2
+is a conservative speed on that camera. It has not been run against hardware.
 
 `ONVIF_MCP_HW_NUDGE=<camera-id>:<profile-token>` runs the relative-move test: it checks that
 omitting `dry_run` sends nothing and that a pan of 0.5 is refused, sends a pan of +0.05, waits
@@ -751,11 +801,16 @@ onvif-mcp deliberately exposes a small surface. It does **not**:
 - Subscribe to or pull ONVIF events. The client library supports PullPoint, but the
   virtual camera used for testing implements no events service, so it cannot be
   covered without hardware.
-- Perform absolute PTZ movement, or set a speed. A camera moves only through
-  `ptz.goto_preset` (a target the camera stored itself), `ptz.move_relative` (finite, at
-  most 0.25 per axis per call, the camera's default speed) and, on cameras with
-  `ptz_honours_timeout`, `ptz.move_continuous` (at most 0.5 per axis, 0.5 to 5 seconds, then
-  stopped by the server). `ptz.stop` only stops.
+- Move a camera any other way. It moves only through `ptz.goto_preset` (a target the camera
+  stored itself), `ptz.move_relative` (finite, at most 0.25 per axis per call, the camera's
+  default speed), `ptz.move_absolute` (a target within the limits the camera reports, at an
+  explicit speed of 0.01 to 0.5) and, on cameras with `ptz_honours_timeout`,
+  `ptz.move_continuous` (at most 0.5 per axis, 0.5 to 5 seconds, then stopped by the server).
+  `ptz.stop` only stops. Only `ptz.move_absolute` sets a speed.
+- Second-guess the limits a camera reports. `ptz.move_absolute` refuses a target outside them,
+  and refuses outright when a camera reports none, reports them only in its own units, or reports
+  them inconsistently; it does not detect a camera that misreports them, or that ignores the
+  space or the speed it is sent. It has not been run on a physical camera.
 - Guarantee that a continuous move ends if this process dies. After SIGKILL, an out-of-memory
   kill, a power loss or a network loss mid-move, only the camera's own ONVIF `Timeout` stops it.
   `ptz_honours_timeout` is the operator's claim that the camera honours it; the server cannot
