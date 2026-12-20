@@ -25,8 +25,8 @@ matching the pushed tag as the GitHub Release notes, so every tag needs a non-em
   numbers, including `motion_speed`.
 - Opt-in hardware test `TestHardwareAbsoluteMove` (`ONVIF_MCP_HW_ABSOLUTE=<camera-id>:<profile-token>`):
   pan 0.05 away and back at the default speed, logging how long each move took. Not run.
-- Requires onvif-go's PTZ `GetConfigurationOptions` (and the virtual camera's configuration reads),
-  which are not in a tagged onvif-go release yet; `go.mod` must be bumped to that release.
+- Uses onvif-go's PTZ `GetConfigurationOptions` (and the virtual camera's configuration reads),
+  first released in onvif-go v1.3.0, which `go.mod` requires.
 
 - `ptz.move_continuous` (stdio, gated): move at a velocity of at most 0.5 per axis, in the explicit
   ONVIF generic velocity space, for a required `duration_seconds` of 0.5 to 5; the call blocks and the

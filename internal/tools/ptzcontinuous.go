@@ -27,9 +27,11 @@ import (
 //
 //  1. The camera's own ONVIF Timeout, sent with every move (onvifTimeout). It is
 //     the only layer that survives this process being killed, running out of
-//     memory or losing power, and onvif-go cannot read whether a camera honours
-//     it (it exposes no PTZ GetNode or GetConfigurationOptions). That is why the
-//     tool exists only for cameras whose operator attests ptz_honours_timeout.
+//     memory or losing power, and no ONVIF call reports whether a camera honours
+//     it: GetConfigurationOptions (onvif-go ptz_node.go, PTZTimeout) gives only
+//     the Timeout range the camera accepts, not that it stops when one runs out.
+//     That is why the tool exists only for cameras whose operator attests
+//     ptz_honours_timeout.
 //  2. The handler's own Stop at the deadline, on the client it built, from a
 //     defer, on a context detached from the call: it also runs after a send
 //     failure, a cancel, a shutdown (Deps.Base, and Server.Run waits for

@@ -133,8 +133,8 @@ func moveAbsoluteSchema() *jsonschema.Schema {
 //
 // onvif-go: (*Client).AbsoluteMove(ctx, profileToken string, position
 // *PTZVector, speed *PTZSpeed) error, ptz.go; the limits come from
-// (*Client).GetConfigurationOptions (ptz_node.go, unreleased: branch
-// feat/ptz-node-options) and (*Client).GetConfiguration, ptz.go.
+// (*Client).GetConfigurationOptions, ptz_node.go (onvif-go v1.3.0), and
+// (*Client).GetConfiguration, ptz.go.
 func registerPTZMoveAbsolute(srv *mcp.Server, d Deps) {
 	d.Policy.NoteBounded(moveAbsoluteTool)
 	GuardedTool(srv, d, safety.RiskWrite, &mcp.Tool{
