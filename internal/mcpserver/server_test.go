@@ -19,6 +19,25 @@ import (
 	"github.com/0x524a/onvif-mcp/internal/testcam"
 )
 
+// float64Numbers is client sending middleware. go-sdk v1.9.0 decodes a
+// result's StructuredContent with json.Number (mcp/protocol.go,
+// CallToolResult.UnmarshalJSON); the tests assert on numbers the way a generic
+// JSON client sees them, so this re-decodes StructuredContent into float64.
+func float64Numbers(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if ctr, ok := res.(*mcp.CallToolResult); ok && err == nil && ctr.StructuredContent != nil {
+			if b, mErr := json.Marshal(ctr.StructuredContent); mErr == nil {
+				var v any
+				if json.Unmarshal(b, &v) == nil {
+					ctr.StructuredContent = v
+				}
+			}
+		}
+		return res, err
+	}
+}
+
 // connect wires a client to a server over an in-memory transport pair. The
 // server is connected first: the client initialises the session on connect.
 func connect(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
@@ -31,6 +50,7 @@ func connect(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
 	}
 	t.Cleanup(func() { _ = ss.Close() })
 	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	c.AddSendingMiddleware(float64Numbers)
 	cs, err := c.Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatalf("client connect: %v", err)

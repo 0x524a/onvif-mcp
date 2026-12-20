@@ -154,7 +154,11 @@ func fail[T any](te *mcperr.ToolError) (*mcp.CallToolResult, mcperr.Out[T], erro
 	}
 	res := text(line)
 	res.IsError = true
-	return res, mcperr.Fail[T](te), nil
+	// go-sdk v1.9.0 stopped filling StructuredContent from Out on an IsError
+	// result (mcp/server.go, toolFor), so the envelope is set here explicitly.
+	env := mcperr.Fail[T](te)
+	res.StructuredContent = env
+	return res, env, nil
 }
 
 // client resolves a camera ID to an initialised client, translating both an

@@ -67,6 +67,11 @@ matching the pushed tag as the GitHub Release notes, so every tag needs a non-em
   (fifteen with one); with control off it is unchanged.
 
 - **Go 1.26 or newer is now required** (go.mod `go 1.26.0`), because rtspeek v1.0.0 and go-sdk v1.8.0 need it. Dependencies: rtspeek 0.2.0 to 1.0.0, go-sdk 1.7.0 to 1.8.0, gortsplib 5.5.0 to 5.6.6, mediacommon 2.9.3 to 2.9.5, and indirect updates. `stream.inspect` reads the codec name from the stream's rtpmap instead of gortsplib's deprecated `Format.Codec`.
+- Dependencies: go-sdk 1.8.0 to 1.9.1, gortsplib 5.6.7 to 5.7.1, mediacommon 2.9.6 to 2.10.1,
+  jsonschema-go 0.4.3 to 0.4.4, and indirect updates. go-sdk 1.9 no longer fills a tool error's
+  structured content from the handler's output, so tool errors now set the error envelope
+  (`error.code`, `hint`, `retryable`, `retry_after_seconds`) themselves; without this an agent
+  would have seen only the text line.
 
 ### Verified
 

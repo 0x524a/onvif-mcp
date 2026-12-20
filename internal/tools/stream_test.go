@@ -239,7 +239,7 @@ func (rs *rtspServer) authorizations() []string {
 }
 
 // startRTSP serves one H.264 stream on host:0. user "" means no authentication.
-func startRTSP(t *testing.T, host, user, pass string, methods ...auth.VerifyMethod) *rtspServer {
+func startRTSP(t *testing.T, host, user, pass string, methods ...auth.Method) *rtspServer {
 	t.Helper()
 	l, err := net.Listen("tcp", host+":0")
 	if err != nil {
@@ -369,9 +369,9 @@ func portOf(addr string) string { _, p, _ := net.SplitHostPort(addr); return p }
 // ---- tests ---------------------------------------------------------------------
 
 func TestInspectFullPathAgainstAuthenticatedServer(t *testing.T) {
-	methods := map[string][]auth.VerifyMethod{
-		"basic":  {auth.VerifyMethodBasic},
-		"digest": {auth.VerifyMethodDigestMD5},
+	methods := map[string][]auth.Method{
+		"basic":  {auth.MethodBasic},
+		"digest": {auth.MethodDigestMD5},
 	}
 	passwords := []string{"zqxv-plain", "zqxv-p@ss", "zqxv-a:b", "zqxv-a/b", "zqxv-a?b", "zqxv-a#b", "zqxv a b", "zqxv-100%", "zqxv-x%41y", canaryPass}
 	for name, m := range methods {
